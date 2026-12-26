@@ -1,36 +1,45 @@
-# Định vị trong nhà bằng ESP32 và BLE
+# ESP32 BLE Indoor Positioning
 
-Ba ESP32 đặt tại các vị trí cố định phát gói quảng bá BLE. Một ESP32 di động đo cường độ tín hiệu (RSSI) từ từng trạm, ước lượng khoảng cách rồi tính tọa độ (x, y) bằng phương pháp trilateration. Bộ thu hiển thị kết quả trên LCD 16×2 và gửi dữ liệu qua Wi-Fi lên Firebase Realtime Database.
+Three fixed ESP32 beacons broadcast Bluetooth Low Energy (BLE) packets. A mobile ESP32 scanner estimates the distance to each beacon from the received signal strength (RSSI), then calculates its 2D position using trilateration. It displays the coordinates on a 16×2 I²C LCD and sends them to Firebase Realtime Database over Wi-Fi.
 
-![Mô hình gồm ba beacon và bộ thu có LCD](images/system.jpg)
+![Three ESP32 beacons surrounding the scanner and LCD](images/system.jpg)
 
-## Từ tín hiệu đến tọa độ
+## Hardware and firmware
 
-| Firmware | Tọa độ mặc định (m) | Vai trò |
-|---|---|---|
-| [Beacon A](BeaconA/BeaconA.ino) | (0, 0) | Phát ID A |
-| [Beacon B](BeaconB/BeaconB.ino) | (5, 0) | Phát ID B, dựng lại từ A |
-| [Beacon C](BeaconC/BeaconC.ino) | (2.5, 4) | Phát ID C |
-| [Scanner](BeaconScanner/BeaconScanner.ino) | Di động | Quét BLE, tính vị trí và cập nhật LCD, Firebase |
+| Sketch | Position in meters | Function |
+| --- | --- | --- |
+| [Beacon A](BeaconA/BeaconA.ino) | (0, 0) | Broadcasts ID A |
+| [Beacon B](BeaconB/BeaconB.ino) | (5, 0) | Broadcasts ID B |
+| [Beacon C](BeaconC/BeaconC.ino) | (2.5, 4) | Broadcasts ID C |
+| [Scanner](BeaconScanner/BeaconScanner.ino) | Mobile | Scans BLE packets, estimates position and updates the LCD and Firebase |
 
-Mỗi beacon đọc nhiệt độ và độ ẩm từ DHT11 trên GPIO 14. Trường điện áp pin trong gói tin dùng số ngẫu nhiên để mô phỏng.
+Each beacon reads temperature and humidity from a DHT11 sensor on GPIO 14. The battery voltage field contains a simulated value.
 
-Bộ thu đổi RSSI thành khoảng cách theo công thức `d = 10^((A − RSSI)/(10n))`. Với thông số mặc định A = −98 dBm và n = 2.4, RSSI −98 dBm tương ứng 1 m. Mỗi khoảng cách là bán kính của một đường tròn quanh beacon. Sai số RSSI có thể khiến ba đường tròn không giao nhau tại một điểm.
+## How positioning works
 
-| Nguyên lý định vị | Tọa độ trên LCD trong báo cáo |
-|---|---|
-| ![Ba đường tròn khoảng cách](images/trilateration.jpg) | ![Màn hình User Location](images/lcd.jpg) |
+The scanner converts RSSI to an estimated distance in meters using the log-distance path loss model.
 
-## Chạy thử
+```text
+d = 10 ^ ((A - RSSI) / (10 × n))
+```
 
-1. Cài hỗ trợ ESP32 trong Arduino IDE cùng các thư viện DHT sensor library, LiquidCrystal_I2C và Firebase Arduino Client Library for ESP8266 and ESP32 (Firebase_ESP_Client).
-2. Nạp từng sketch A, B, C lên một ESP32 riêng. Đặt ba trạm theo bảng hoặc sửa các tọa độ trong scanner cho khớp vị trí thực tế.
-3. Sao chép [secrets.example.h](BeaconScanner/secrets.example.h) thành `BeaconScanner/secrets.h`. Điền Wi-Fi, API key và URL cơ sở dữ liệu của bạn. Bật đăng nhập ẩn danh trong Firebase Authentication và cấu hình quyền ghi phù hợp. Giữ secrets.h trên máy.
-4. Kết nối LCD I2C địa chỉ 0x27 với ESP32 thứ tư, nạp BeaconScanner và mở Serial Monitor ở 115200 baud. Kiểm tra đủ ba ID, khoảng cách trên LCD và hai giá trị `/UserLocation/x`, `/UserLocation/y` trên Firebase.
-5. Đo RSSI ở 1 m để hiệu chỉnh A, sau đó kiểm tra tại nhiều khoảng cách đã biết để điều chỉnh n cho căn phòng.
+The default reference signal strength **A** is −98 dBm at one meter. The path loss exponent **n** defaults to 2.4. Each distance defines a circle around a beacon. The scanner uses the three distances and known beacon coordinates to estimate its position. Walls, reflections and people can change the signal strength, so the circles may not meet at a single point.
 
-## Nguồn và phạm vi
+| Trilateration | Example LCD output |
+| --- | --- |
+| ![Three distance circles around the beacons](images/trilateration.jpg) | ![Estimated coordinates on the LCD](images/lcd.jpg) |
 
-Ảnh trích từ *Hệ thống định vị trong nhà sử dụng BLE*, báo cáo đồ án tốt nghiệp của Tạ Minh Quang, Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM, 2024 (trang PDF 11 và 17).
+## Setup
 
-Tệp mang tên BeaconB ban đầu là [chương trình kiểm tra cảm biến áp suất AGR12](extras/AGR12/AGR12.ino), được lưu riêng. Sketch BLE cho B được tạo từ A bằng cách đổi tên và ID. Bộ mã trong kho chưa được biên dịch hoặc kiểm thử trên phần cứng. Ảnh LCD là kết quả từ báo cáo gốc.
+1. Install ESP32 board support in the Arduino IDE, along with DHT sensor library, LiquidCrystal_I2C and Firebase Arduino Client Library for ESP8266 and ESP32 (`Firebase_ESP_Client`).
+2. Flash each beacon sketch to a separate ESP32. Place the beacons at the coordinates above or update their coordinates in the scanner sketch to match your layout.
+3. Copy [secrets.example.h](BeaconScanner/secrets.example.h) to `BeaconScanner/secrets.h`. Enter your Wi-Fi credentials, Firebase API key and database URL. Enable anonymous authentication and configure database rules for the required writes. Git ignores the local secrets file.
+4. Connect the I²C LCD at address `0x27` to the fourth ESP32 and flash the scanner sketch. Open the Serial Monitor at 115200 baud.
+5. Check that the scanner detects all three IDs. Compare the LCD coordinates with `/UserLocation/x` and `/UserLocation/y` in Firebase.
+6. For calibration, measure RSSI at one meter to set **A**, then use readings at several known distances to adjust **n** for the room.
+
+## Image credits and testing status
+
+The photographs and diagram come from Tạ Minh Quang’s 2024 graduation report, *Hệ thống định vị trong nhà sử dụng BLE* (Indoor Positioning Using BLE), University of Science, VNU-HCM, PDF pages 11 and 17.
+
+The Beacon B sketch was adapted from Beacon A by changing the device name and beacon ID. The sketches in this repository have not been compiled or tested on hardware. The LCD photograph shows a result from the original report.
